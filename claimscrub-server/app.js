@@ -9,6 +9,8 @@ const auditRoute = require('./routes/audit');
 const checkoutRoute = require('./routes/checkout');
 const webhookRoute = require('./routes/webhook');
 const reportRoute = require('./routes/report');
+const feedbackRoute = require('./routes/feedback');
+const rateLimit = require('./rateLimit');
 
 const app = express();
 
@@ -32,11 +34,19 @@ app.use('/api/stripe-webhook', webhookRoute);
 
 app.use(express.json({ limit: '300kb' }));
 
-app.use('/api/audit', auditRoute);
-app.use('/api/create-checkout-session', checkoutRoute);
-app.use('/api/report', reportRoute);
+const TEN_MIN = 10 * 60 * 1000;
+app.use('/api/audit', rateLimit({ windowMs: TEN_MIN, max: 60, message: 'Too many checks from this connection. Please wait a few minutes and try again.' }), auditRoute);
+app.use('/api/create-checkout-session', rateLimit({ windowMs: TEN_MIN, max: 30 }), checkoutRoute);
+app.use('/api/report', rateLimit({ windowMs: TEN_MIN, max: 120 }), reportRoute);
+app.use('/api/feedback', rateLimit({ windowMs: TEN_MIN, max: 10, message: 'Thanks! That is a lot of feedback at once. Please wait a few minutes before sending more.' }), feedbackRoute);
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+// Lets the page show a "test version" notice while Stripe is in test mode.
+app.get('/api/config', (req, res) => {
+  const key = process.env.STRIPE_SECRET_KEY || '';
+  res.json({ testMode: !/^(sk|rk)_live_/.test(key), paymentsReady: !!key });
+});
 
 // Unknown /api/ addresses get a JSON 404 rather than a web page.
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));

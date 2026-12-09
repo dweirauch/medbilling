@@ -14,4 +14,13 @@ module.exports = {
 
   // Limits on what /api/audit accepts, so a bad or hostile request can't flood it.
   MAX_ITEMS: 500,
+
+  // How long data is kept before it is deleted automatically (see retention.js).
+  // Keep these in line with the Privacy Policy.
+  RETENTION: {
+    unpaidReportDays: 30,     // reports nobody paid for
+    paidReportDays: 90,       // paid reports (the customer can reopen them until then)
+    feedbackBillTextDays: 30, // bill text someone chose to attach to feedback
+    feedbackDays: 365,        // the feedback messages themselves
+  },
 };

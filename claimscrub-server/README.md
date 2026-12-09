@@ -44,6 +44,28 @@ generic product name.
 | `POST /api/stripe-webhook` | Stripe calls this. Signature-verified. |
 | `GET /api/report/:id` | Full report once paid. Optional `?session_id=` from the return URL. |
 | `GET /api/health` | Health check. |
+| `GET /api/config` | Tells the page whether Stripe is in test mode (shows the test-card notice). |
+| `POST /api/feedback` | Feedback from the "Something look wrong?" box. Bill text only if the person ticks the box. |
+
+Each address has a per-visitor limit (for example 60 checks per 10 minutes) so
+one person or script can't flood it; see `app.js`.
+
+## Reading tester feedback
+
+Feedback is stored in the `feedback` table: the message, the report id (if any),
+where they were (`context.stage`: no-lines, clean, gate, paid), whether they used
+a photo or pasted text, and the bill text only when they chose to send it.
+
+```sql
+SELECT created_at, message, context, report_id, left(raw_text, 500) FROM feedback ORDER BY id DESC;
+```
+
+## Data retention
+
+`retention.js` runs at start-up and every 6 hours. Defaults (in `config.js`):
+unpaid reports are deleted after 30 days, paid reports after 90 days, bill text
+attached to feedback is cleared after 30 days, feedback messages after 365 days.
+Keep these in line with the Privacy Policy.
 
 Status codes the website handles: `402` locked (includes the summary;
 `pending: true` means a slower payment is still processing), `409` already paid /
@@ -181,5 +203,5 @@ live Stripe keys and create the webhook endpoint again in live mode.
   report is taxable.
 - **Licensed CPT data.** The importer is ready (see below). Until a file is
   imported, the server uses a small built-in sample of about 85 codes.
-- **Data retention.** Reports hold bill line items; set a cleanup schedule that
-  matches the final Privacy Policy.
+- **Privacy Policy.** Must describe the retention periods above and the feedback
+  box before launch.

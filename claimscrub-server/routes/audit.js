@@ -10,19 +10,44 @@ const router = express.Router();
 
 // Keep only the fields the audit uses, with sane types and lengths. Anything else
 // the browser sends is dropped, so it never reaches the database.
+const CODE_RE = /^[A-Z0-9]{5}$/;
+const MOD_RE = /^[A-Z0-9]{2}$/;
+
+function cleanCode(v) {
+  const c = typeof v === 'string' ? v.trim().toUpperCase() : '';
+  return CODE_RE.test(c) ? c : '';
+}
+
 function cleanItem(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const code = typeof raw.code === 'string' ? raw.code.trim().toUpperCase().slice(0, 10) : '';
   if (!code) return null;
-  const modifier = typeof raw.modifier === 'string' && raw.modifier.trim()
-    ? raw.modifier.trim().toUpperCase().slice(0, 4) : null;
+  // Other code-shaped numbers on the same line (e.g. a hospital's own charge number
+  // printed before the real code). The audit picks the one it recognizes.
+  const altCodes = Array.isArray(raw.altCodes) ? raw.altCodes.slice(0, 3).map(cleanCode).filter(Boolean) : [];
+  const mods = (Array.isArray(raw.modifiers) ? raw.modifiers : [raw.modifier])
+    .filter(m => typeof m === 'string')
+    .map(m => m.trim().toUpperCase())
+    .filter(m => MOD_RE.test(m))
+    .slice(0, 4);
   const desc = typeof raw.desc === 'string' ? raw.desc.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
   const qtyNum = Number(raw.qty);
   const qty = Number.isFinite(qtyNum) && qtyNum >= 1 && qtyNum <= 9999 ? Math.floor(qtyNum) : 1;
   const chargeNum = Number(raw.charge);
   const charge = raw.charge == null || !Number.isFinite(chargeNum) || chargeNum < 0 || chargeNum > 10000000
     ? null : Math.round(chargeNum * 100) / 100;
-  return { code, modifier, desc, qty, charge };
+  // Date of service, already normalized by the page to "M/D" (month/day only).
+  const date = typeof raw.date === 'string' && /^(1[0-2]|[1-9])\/([12]\d|3[01]|[1-9])$/.test(raw.date) ? raw.date : null;
+  return { code, altCodes, modifier: mods[0] || null, modifiers: mods, date, desc, qty, charge };
+}
+
+// Pick the code to audit: the main one if the reference knows it, otherwise the
+// first alternate it does know, otherwise the main one (flagged "not found").
+function chooseCode(item, reference) {
+  const { altCodes, ...rest } = item;
+  if (reference.get(rest.code)) return rest;
+  const known = altCodes.find(c => reference.get(c));
+  return known ? { ...rest, code: known } : rest;
 }
 
 // The browser reads the bill and sends the parsed line items. The AUDIT DECISION
@@ -38,7 +63,8 @@ router.post('/', asyncHandler(async (req, res) => {
   const items = raw.map(cleanItem).filter(Boolean);
   if (items.length === 0) return res.status(400).json({ error: 'No usable line items provided.' });
 
-  const results = auditItems(items, await getReference());
+  const reference = await getReference();
+  const results = auditItems(items.map(it => chooseCode(it, reference)), reference);
   const summary = summarize(results);
 
   if (summary.redCount === 0) {

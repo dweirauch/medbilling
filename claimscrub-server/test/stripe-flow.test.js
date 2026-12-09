@@ -400,4 +400,65 @@ describe('ClaimScrub payment flow', () => {
     paymentIntents.set('pi_orphan', { id: 'pi_orphan', metadata: {} });
     assert.equal(await deliverWebhook('charge.dispute.created', { id: 'dp_2', payment_intent: 'pi_orphan' }), 200);
   });
+
+  // ------------------------------------------------------------ tester support
+  it('feedback is stored; bill text only when the person chose to include it', async () => {
+    const reportId = await newUnpaidReport();
+    const a = await api('POST', '/api/feedback', { message: 'Line 3 was read wrong', reportId, context: { source: 'photo', lines: 7, stage: 'gate' } });
+    assert.equal(a.status, 200);
+    const b = await api('POST', '/api/feedback', { message: 'with text', rawText: '99284 ED VISIT 1 $2,190.00' });
+    assert.equal(b.status, 200);
+    assert.equal((await api('POST', '/api/feedback', { message: '   ' })).status, 400);
+    const { rows } = await pool.query(`SELECT message, report_id, context, raw_text FROM feedback ORDER BY id`);
+    assert.equal(rows[0].report_id, reportId);
+    assert.equal(rows[0].raw_text, null);
+    assert.equal(rows[0].context.source, 'photo');
+    assert.match(rows[1].raw_text, /99284/);
+  });
+
+  it('old reports and old feedback bill text are deleted by the cleanup job', async () => {
+    const { runCleanup } = require('../retention');
+    const oldUnpaid = await newUnpaidReport();
+    const freshUnpaid = await newUnpaidReport();
+    const oldPaid = await newUnpaidReport();
+    await pool.query(`UPDATE reports SET created_at = now() - interval '31 days' WHERE id = $1`, [oldUnpaid]);
+    await pool.query(`UPDATE reports SET paid = true, paid_at = now() - interval '91 days', created_at = now() - interval '91 days' WHERE id = $1`, [oldPaid]);
+    await api('POST', '/api/feedback', { message: 'old one', rawText: 'bill text' });
+    await pool.query(`UPDATE feedback SET created_at = now() - interval '31 days' WHERE message = 'old one'`);
+    await runCleanup();
+    assert.equal(await dbRow(oldUnpaid), undefined);
+    assert.equal(await dbRow(oldPaid), undefined);
+    assert.ok(await dbRow(freshUnpaid), 'recent reports are kept');
+    const { rows } = await pool.query(`SELECT raw_text FROM feedback WHERE message = 'old one'`);
+    assert.equal(rows[0].raw_text, null, 'bill text cleared, message kept');
+  });
+
+  it('the page can tell it is running in test mode', async () => {
+    const r = await api('GET', '/api/config');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.testMode, true);
+  });
+
+  it('the audit picks a recognized code when a line has a hospital charge number first', async () => {
+    const r = await api('POST', '/api/audit', { items: [
+      { code: '55555', altCodes: ['99285'], qty: 1, charge: 3000, date: '11/2' },
+      { code: '80053', qty: 1, charge: 395, date: '11/2' },
+    ] });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.free, true);
+    assert.equal(r.json.results[0].code, '99285');
+  });
+
+  it('too many checks from one connection are slowed down', async () => {
+    const rateLimit = require('../rateLimit');
+    const express = require('express');
+    const mini = express();
+    mini.use('/x', rateLimit({ windowMs: 60000, max: 3 }), (req, res) => res.json({ ok: true }));
+    const srv = await new Promise(r => { const s = mini.listen(0, () => r(s)); });
+    const url = 'http://127.0.0.1:' + srv.address().port + '/x';
+    const codes = [];
+    for (let i = 0; i < 5; i++) codes.push((await fetch(url)).status);
+    srv.close();
+    assert.deepEqual(codes, [200, 200, 200, 429, 429]);
+  });
 });

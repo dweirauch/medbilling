@@ -54,6 +54,17 @@ async function initSchema() {
     );
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS feedback (
+      id SERIAL PRIMARY KEY,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      message TEXT NOT NULL,
+      report_id UUID,
+      context JSONB,
+      raw_text TEXT
+    );
+  `);
+
   // Note: reports are only ever created when likely errors were found, so this
   // table holds bill line items. Set a retention/cleanup policy that matches
   // whatever your finalized Privacy Policy commits to.

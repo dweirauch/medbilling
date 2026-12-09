@@ -70,7 +70,8 @@ router.post('/', asyncHandler(async (req, res) => {
       description: 'ClaimScrub full report',
     },
     // The no-refund policy, shown right above Stripe's Pay button.
-    custom_text: { submit: { message: REFUND_NOTICE } },
+    custom_text: { submit: { message: REFUND_NOTICE + (/^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY || '')
+      ? '\n\n**Test version:** no real charge. Use card 4242 4242 4242 4242, any future date, any 3-digit code.' : '') } },
     success_url: `${frontendUrl}${SUCCESS_PATH}?reportId=${reportId}&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${frontendUrl}${CANCEL_PATH}?canceled=true&reportId=${reportId}`,
   });
